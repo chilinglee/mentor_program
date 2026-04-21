@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>題目二：設計新聞編輯後台與 Publish 流程 — Reference Answer</title>
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<nav>
+  <div class="nav-inner">
+    <a class="nav-logo" href="index.html">海選面試題目</a>
+    <ul class="nav-links">
+      <li><a href="index.html">總覽</a></li>
+      <li><a href="topic-1.html">題目一</a></li>
+      <li><a href="topic-3.html" class="active">題目二</a></li>
+    </ul>
+  </div>
+</nav>
+
+<div class="hero">
+  <div class="container">
+    <div class="hero-eyebrow">Reference Answer — 題目二</div>
+    <h1>設計新聞編輯後台與 Publish 流程</h1>
+    <p class="hero-lead">從 role & permission、article state machine、collaboration conflict 到 rollback 機制。一個看似簡單的 CMS 背後，藏著 workflow design 與 data consistency 的深水區。</p>
+    <div class="hero-meta"><span>以下內容為參考答案，海選當天會公布希望小組深入討論的細項</span></div>
+  </div>
+</div>
+
+<div class="article-body">
+  <div class="container">
+
+    <div class="toc">
+      <div class="toc-title">Contents</div>
+      <ol>
+        <li><a href="#requirements">Requirements</a></li>
+        <li><a href="#entities">Core Entities & API</a></li>
+        <li><a href="#architecture">High-level Architecture</a></li>
+        <li><a href="#deep-dive-1">Deep Dive: State Machine & Workflow</a></li>
+        <li><a href="#deep-dive-2">Deep Dive: Versioning & Collaboration</a></li>
+        <li><a href="#deep-dive-3">Deep Dive: Scheduling & Audit</a></li>
+        <li><a href="#tradeoffs">Trade-offs</a></li>
+      </ol>
+    </div>
+
+    <!-- ═══════════════════════════════════════ -->
+    <!-- 1. Requirements                        -->
+    <!-- ═══════════════════════════════════════ -->
+    <h2 id="requirements">1. Requirements <span class="tag tag-fundamental">fundamental</span><a href="#requirements" class="heading-anchor">#</a></h2>
+
+    <h3>Functional Requirements</h3>
+    <table>
+      <thead><tr><th>Core (MVP)</th><th>Non-core (後續 Iteration)</th></tr></thead>
+      <tbody>
+        <tr><td>Article CRUD（create、edit、delete）</td><td>Rich text editor / block editor</td></tr>
+        <tr><td>Review workflow（submit → review → approve / reject）</td><td>Multi-level review（editor → chief editor）</td></tr>
+        <tr><td>Publish / unpublish</td><td>Scheduled publish（定時發布）</td></tr>
+        <tr><td>Version history + rollback</td><td>Real-time collaboration（多人同步編輯）</td></tr>
+        <tr><td>Role-based access control（RBAC）</td><td>Content analytics（瀏覽數、互動數）</td></tr>
+        <tr><td>Audit log（誰在什麼時候做了什麼）</td><td>Bulk operations（批次 publish / archive）</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Non-functional Requirements</h3>
+    <table>
+      <thead><tr><th>NFR</th><th>Target</th><th>原因</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Data Consistency</strong></td><td>Strong consistency for publish</td><td>Publish = 面向 public，不能出錯</td></tr>
+        <tr><td><strong>Auditability</strong></td><td>100% operation traceability</td><td>新聞平台有法律責任，必須能追溯</td></tr>
+        <tr><td><strong>Availability</strong></td><td>99.9%</td><td>編輯室 24/7 運作</td></tr>
+        <tr><td><strong>Conflict Safety</strong></td><td>不能 silent overwrite</td><td>多人協作不能偷偷覆蓋別人的修改</td></tr>
+      </tbody>
+    </table>
+
+    <div class="insight">
+      <div class="insight-label">最大 Risk</div>
+      編輯後台最大的 risk 是<strong>錯誤 publish</strong>——內容有錯、未完成的 draft 被誤發、或有法律問題的文章上線。系統設計要圍繞「防止誤 publish」和「出錯後快速補救」這兩條主線。
+    </div>
+
+    <!-- ═══════════════════════════════════════ -->
+    <!-- 2. Core Entities & API                 -->
+    <!-- ═══════════════════════════════════════ -->
+    <h2 id="entities">2. Core Entities & API <span class="tag tag-fundamental">fundamental</span><a href="#entities" class="heading-anchor">#</a></h2>
+
+    <h3>Core Entities</h3>
+    <pre><code>Article {
+  article_id:           UUID (PK)
+  current_version_id:   UUID (FK → ArticleVersion)
+  published_version_id: UUID (FK → ArticleVersion, nullable)
+  status:               enum (draft, in_review, approved,
+                               scheduled, published, archived)
+  created_by:           UUID (FK → User)
+}
+
+ArticleVersion {
+  version_id:   UUID (PK)
+  article_id:   UUID (FK)
+  version_num:  int (auto-increment per article)
+  title:        text
+  content:      text
+  author_id:    UUID
+  created_at:   timestamp
+  change_note:  text (optional)
+}
+
+User {
+  user_id:  UUID
+  name:     string
+  role:     enum (writer, editor, chief_editor, admin)
+}
+
+AuditLog {
+  log_id:        UUID
+  timestamp:     timestamp
+  actor_id:      UUID
+  action:        string     // "article.publish", "article.rollback"
+  resource_id:   UUID
+  details:       JSONB      // diff, old/new value, reason
+}</code></pre>
+
+    <h3>API Design</h3>
+    <pre><code>// Article CRUD
+POST   /api/articles                    → create draft
+GET    /api/articles/:id                → get article + current version
+PUT    /api/articles/:id                → save new version
+                                           body: { title, content, expected_version }
+DELETE /api/articles/:id                → soft delete
+
+// Workflow transitions
+POST /api/articles/:id/submit           → Draft → In Review
+POST /api/articles/:id/approve          → In Review → Approved
+POST /api/articles/:id/reject           → In Review → Draft (with comment)
+POST /api/articles/:id/publish          → Approved → Published
+POST /api/articles/:id/schedule         → Approved → Scheduled
+POST /api/articles/:id/unpublish        → Published → Archived
+POST /api/articles/:id/rollback/:ver    → Rollback to specific version
+
+// Version history
+GET  /api/articles/:id/versions         → list all versions
+GET  /api/articles/:id/versions/:ver    → get specific version
+GET  /api/articles/:id/diff?v1=3&v2=5   → diff two versions
+
+// Audit
+GET  /api/audit?resource_id=:id         → audit log for article
+GET  /api/audit?actor_id=:id            → audit log for user</code></pre>
+
+    <!-- ═══════════════════════════════════════ -->
+    <!-- 3. High-level Architecture             -->
+    <!-- ═══════════════════════════════════════ -->
+    <h2 id="architecture">3. High-level Architecture <span class="tag tag-fundamental">fundamental</span><a href="#architecture" class="heading-anchor">#</a></h2>
+
+    <p>CMS 後台是 <strong>write-heavy</strong>（相對於 feed / search 是 read-heavy），核心挑戰是 data consistency 和 workflow correctness。</p>
+
+    <div class="diagram">
+      <div class="diagram-label">Figure 1 — CMS High-level Architecture</div>
+      <svg viewBox="0 0 680 300" xmlns="http://www.w3.org/2000/svg" style="padding:20px">
+        <defs>
+          <marker id="arr3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M2 1L8 5L2 9" fill="none" stroke="#999" stroke-width="1.5" stroke-linecap="round"/>
+          </marker>
+        </defs>
+
+        <!-- Editor Client -->
+        <rect x="20" y="40" width="110" height="60" rx="6" fill="#eef0fa" stroke="#93c5fd" stroke-width="1"/>
+        <text x="75" y="62" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="11" font-weight="500" fill="#3558c4">Editor Client</text>
+        <text x="75" y="78" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="10" fill="#3558c4">SPA + WebSocket</text>
+        <text x="75" y="90" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="10" fill="#3558c4">(presence)</text>
+
+        <!-- API Gateway -->
+        <rect x="180" y="40" width="110" height="60" rx="6" fill="#fef3ee" stroke="#fed7aa" stroke-width="1"/>
+        <text x="235" y="62" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="11" font-weight="500" fill="#92400e">API Gateway</text>
+        <text x="235" y="78" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="10" fill="#c2410c">Auth + RBAC</text>
+        <text x="235" y="90" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="10" fill="#c2410c">Permission Check</text>
+
+        <!-- CMS Service -->
+        <rect x="340" y="20" width="130" height="55" rx="6" fill="#f0fdf4" stroke="#86efac" stroke-width="1"/>
+        <text x="405" y="42" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="11" font-weight="500" fill="#166534">Article Service</text>
+        <text x="405" y="58" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="10" fill="#166534">CRUD + State Machine</text>
+
+        <!-- Version Service -->
+        <rect x="340" y="85" width="130" height="40" rx="6" fill="#f0fdf4" stroke="#86efac" stroke-width="1"/>
+        <text x="405" y="110" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="11" font-weight="500" fill="#166534">Version Service</text>
+
+        <!-- DB -->
+        <rect x="530" y="20" width="100" height="50" rx="6" fill="#f2f2f2" stroke="#cec8bc" stroke-width="1"/>
+        <text x="580" y="42" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="11" fill="#6b6560">PostgreSQL</text>
+        <text x="580" y="56" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="10" fill="#6b6560">(source of truth)</text>
+
+        <!-- Message Queue -->
+        <rect x="340" y="160" width="130" height="40" rx="6" fill="#fdf7ed" stroke="#d97706" stroke-width="1"/>
+        <text x="405" y="184" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="11" font-weight="500" fill="#92400e">Event Bus (Kafka)</text>
+
+        <!-- Downstream -->
+        <rect x="180" y="230" width="110" height="40" rx="6" fill="#f2f2f2" stroke="#cec8bc" stroke-width="1"/>
+        <text x="235" y="254" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="10" fill="#6b6560">Audit Log Writer</text>
+
+        <rect x="340" y="230" width="110" height="40" rx="6" fill="#f2f2f2" stroke="#cec8bc" stroke-width="1"/>
+        <text x="395" y="254" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="10" fill="#6b6560">Feed Updater</text>
+
+        <rect x="500" y="230" width="110" height="40" rx="6" fill="#f2f2f2" stroke="#cec8bc" stroke-width="1"/>
+        <text x="555" y="254" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="10" fill="#6b6560">CDN Cache Purge</text>
+
+        <!-- Scheduler -->
+        <rect x="530" y="100" width="100" height="40" rx="6" fill="#fdf7ed" stroke="#d97706" stroke-width="1"/>
+        <text x="580" y="118" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="10" font-weight="500" fill="#92400e">Scheduler</text>
+        <text x="580" y="132" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="9" fill="#92400e">(cron / delayed queue)</text>
+
+        <!-- Arrows -->
+        <line x1="130" y1="70" x2="180" y2="70" stroke="#d1d5db" stroke-width="1" marker-end="url(#arr3)"/>
+        <line x1="290" y1="55" x2="340" y2="47" stroke="#d1d5db" stroke-width="1" marker-end="url(#arr3)"/>
+        <line x1="290" y1="80" x2="340" y2="100" stroke="#d1d5db" stroke-width="1" marker-end="url(#arr3)"/>
+        <line x1="470" y1="47" x2="530" y2="40" stroke="#d1d5db" stroke-width="1" marker-end="url(#arr3)"/>
+        <line x1="470" y1="105" x2="530" y2="110" stroke="#d1d5db" stroke-width="1" marker-end="url(#arr3)"/>
+        <line x1="405" y1="125" x2="405" y2="160" stroke="#d1d5db" stroke-width="1" marker-end="url(#arr3)"/>
+        <line x1="320" y1="200" x2="250" y2="230" stroke="#d1d5db" stroke-width="1" marker-end="url(#arr3)"/>
+        <line x1="405" y1="200" x2="400" y2="230" stroke="#d1d5db" stroke-width="1" marker-end="url(#arr3)"/>
+        <line x1="470" y1="200" x2="540" y2="230" stroke="#d1d5db" stroke-width="1" marker-end="url(#arr3)"/>
+        <line x1="580" y1="140" x2="470" y2="165" stroke="#d1d5db" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arr3)"/>
+      </svg>
+    </div>
+
+    <p><strong>Data Flow：</strong>Editor Client → API Gateway（auth + RBAC check）→ Article Service（state machine transition）→ PostgreSQL（source of truth）→ Event Bus → Downstream consumers（Audit Log Writer、Feed Updater、CDN Cache Purge）。Scheduler 負責 scheduled publish，到時間觸發 state transition。</p>
+
+    <div class="callout">
+      <div class="callout-label">RBAC Permission Model</div>
+      <table>
+        <thead><tr><th>Role</th><th>Permissions</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Writer</strong></td><td>Create draft、edit own articles、submit for review</td></tr>
+          <tr><td><strong>Editor</strong></td><td>Review、reject、edit any article、publish</td></tr>
+          <tr><td><strong>Chief Editor</strong></td><td>Manage homepage、pin、schedule、rollback</td></tr>
+          <tr><td><strong>Admin</strong></td><td>Role management、system config、audit log access</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- ═══════════════════════════════════════ -->
+    <!-- 4. Deep Dive: State Machine             -->
+    <!-- ═══════════════════════════════════════ -->
+    <div class="section-divider">Deep Dives</div>
+
+    <h2 id="deep-dive-1">4. Deep Dive: State Machine & Workflow <span class="tag tag-advanced">deep dive</span><a href="#deep-dive-1" class="heading-anchor">#</a></h2>
+
+    <p>文章從建立到 publish 經過多個 state transition。用 <strong>Finite State Machine（FSM）</strong>管理，每次 transition 有明確的 trigger 和 permission check。</p>
+
+    <div class="diagram">
+      <div class="diagram-label">Figure 2 — Article State Machine</div>
+      <svg viewBox="0 0 680 300" xmlns="http://www.w3.org/2000/svg" style="padding:24px">
+        <defs>
+          <marker id="arr4" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M2 1L8 5L2 9" fill="none" stroke="#6b6560" stroke-width="1.5" stroke-linecap="round"/>
+          </marker>
+        </defs>
+        <rect x="20" y="110" width="100" height="44" rx="22" fill="#eef0fa" stroke="#93c5fd" stroke-width="1.5"/>
+        <text x="70" y="136" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="12" font-weight="500" fill="#1e40af">Draft</text>
+        <rect x="170" y="110" width="100" height="44" rx="22" fill="#fdf7ed" stroke="#d97706" stroke-width="1.5"/>
+        <text x="220" y="136" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="12" font-weight="500" fill="#92400e">In Review</text>
+        <rect x="330" y="110" width="100" height="44" rx="22" fill="#f0fdf4" stroke="#22c55e" stroke-width="1.5"/>
+        <text x="380" y="136" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="12" font-weight="500" fill="#166534">Approved</text>
+        <rect x="490" y="110" width="110" height="44" rx="22" fill="#166534" stroke="#166534" stroke-width="1.5"/>
+        <text x="545" y="136" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="12" font-weight="500" fill="#fff">Published</text>
+        <rect x="490" y="30" width="110" height="44" rx="22" fill="#fef3ee" stroke="#fed7aa" stroke-width="1.5"/>
+        <text x="545" y="56" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="12" font-weight="500" fill="#92400e">Scheduled</text>
+        <rect x="490" y="210" width="110" height="44" rx="22" fill="#f2f2f2" stroke="#cec8bc" stroke-width="1.5"/>
+        <text x="545" y="236" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="12" font-weight="500" fill="#6b6560">Archived</text>
+        <line x1="120" y1="132" x2="170" y2="132" stroke="#6b6560" stroke-width="1" marker-end="url(#arr4)"/>
+        <text x="145" y="124" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="9" fill="#9e9890">Submit</text>
+        <line x1="270" y1="132" x2="330" y2="132" stroke="#6b6560" stroke-width="1" marker-end="url(#arr4)"/>
+        <text x="300" y="124" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="9" fill="#9e9890">Approve</text>
+        <line x1="430" y1="132" x2="490" y2="132" stroke="#6b6560" stroke-width="1" marker-end="url(#arr4)"/>
+        <text x="460" y="124" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="9" fill="#9e9890">Publish</text>
+        <line x1="430" y1="118" x2="490" y2="66" stroke="#6b6560" stroke-width="1" marker-end="url(#arr4)"/>
+        <text x="448" y="84" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="9" fill="#9e9890">Schedule</text>
+        <line x1="572" y1="74" x2="558" y2="110" stroke="#6b6560" stroke-width="1" marker-end="url(#arr4)"/>
+        <text x="584" y="94" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="9" fill="#9e9890">Trigger</text>
+        <line x1="545" y1="154" x2="545" y2="210" stroke="#6b6560" stroke-width="1" marker-end="url(#arr4)"/>
+        <text x="560" y="186" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="9" fill="#9e9890">Archive</text>
+        <path d="M 200 110 Q 195 70 120 110" fill="none" stroke="#ef4444" stroke-width="1" marker-end="url(#arr4)"/>
+        <text x="155" y="78" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="9" fill="#ef4444">Reject</text>
+        <path d="M 490 148 Q 400 210 120 148" fill="none" stroke="#ef4444" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arr4)"/>
+        <text x="300" y="198" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="9" fill="#ef4444">Rollback (emergency → Draft)</text>
+      </svg>
+    </div>
+
+    <table>
+      <thead><tr><th>Transition</th><th>Triggered By</th><th>Condition</th></tr></thead>
+      <tbody>
+        <tr><td>Draft → In Review</td><td>Writer</td><td>Title、content 不為空</td></tr>
+        <tr><td>In Review → Draft</td><td>Editor</td><td>Reject 並附修改意見</td></tr>
+        <tr><td>In Review → Approved</td><td>Editor</td><td>Review 通過</td></tr>
+        <tr><td>Approved → Published</td><td>Editor / Chief</td><td>立即 publish</td></tr>
+        <tr><td>Approved → Scheduled</td><td>Editor / Chief</td><td>設定 publish time</td></tr>
+        <tr><td>Scheduled → Published</td><td>System (cron)</td><td>到達 scheduled time</td></tr>
+        <tr><td>Published → Archived</td><td>Chief Editor</td><td>下架</td></tr>
+        <tr><td>Published → Draft</td><td>Chief Editor</td><td>Emergency rollback</td></tr>
+      </tbody>
+    </table>
+
+    <div class="insight">
+      <div class="insight-label">為什麼用 State Machine</div>
+      State machine 讓每個 transition 都是 explicit 的——不能從 Draft 直接跳到 Published，必須經過 Review。每次 transition 可加 hook（notification、audit log、cache invalidation）。比 if-else 更好維護、更好測試。
+    </div>
+
+    <!-- ═══════════════════════════════════════ -->
+    <!-- 5. Deep Dive: Versioning & Collaboration -->
+    <!-- ═══════════════════════════════════════ -->
+    <h2 id="deep-dive-2">5. Deep Dive: Versioning & Collaboration <span class="tag tag-advanced">deep dive</span><a href="#deep-dive-2" class="heading-anchor">#</a></h2>
+
+    <h3>Version History</h3>
+    <p>每次 save 都建立新 version，不 overwrite 舊的。Rollback = 把 <code>current_version_id</code> 指回舊 version。已 published 的 rollback 同時觸發 CDN cache purge + feed 更新。</p>
+
+    <div class="callout">
+      <div class="callout-label">Rollback vs Unpublish</div>
+      <p style="margin-bottom:4px"><strong>Rollback：</strong>恢復到舊 version 內容，文章仍 online 但內容變了。適用於「發現錯字」。</p>
+      <p style="margin-bottom:0"><strong>Unpublish：</strong>文章從 public page 消失。適用於「有法律 risk 需立刻移除」。兩個是不同操作。</p>
+    </div>
+
+    <h3>Collaboration Conflict Handling</h3>
+    <p>Writer A 在寫文章，Editor B 同時打開同一篇想改標題。沒有防護 = B 的修改 overwrite A 未存的內容。</p>
+
+    <table>
+      <thead><tr><th>Strategy</th><th>Conflict Handling</th><th>Complexity</th><th>適合場景</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Optimistic Locking</strong></td><td>Save 時檢查 version number，不一致 = conflict</td><td>Low</td><td>MVP、conflict 頻率低</td></tr>
+        <tr><td><strong>Pessimistic Locking</strong></td><td>進入編輯時 lock，其他人 read-only</td><td>Medium</td><td>流程嚴謹的新聞室</td></tr>
+        <tr><td><strong>Real-time (OT/CRDT)</strong></td><td>多人同步編輯，即時 merge</td><td>High</td><td>高頻協作團隊</td></tr>
+      </tbody>
+    </table>
+
+    <pre><code>// Optimistic Locking — save API
+PUT /api/articles/:id
+{ title: "...", content: "...", expected_version: 5 }
+
+// Backend
+UPDATE articles SET current_version_id = :new
+WHERE article_id = :id AND current_version_id = :expected
+// affected rows = 0 → Conflict!</code></pre>
+
+    <div class="insight">
+      <div class="insight-label">MVP 建議</div>
+      Optimistic Locking + WebSocket push editor presence（「Editor B 正在編輯此文章」）。Low cost 解決 80% conflict scenario。新聞室的文章通常一人主筆、一人審稿，同時編輯同一段的情況少。
+    </div>
+
+    <!-- ═══════════════════════════════════════ -->
+    <!-- 6. Deep Dive: Scheduling & Audit        -->
+    <!-- ═══════════════════════════════════════ -->
+    <h2 id="deep-dive-3">6. Deep Dive: Scheduling & Audit <span class="tag tag-advanced">deep dive</span><a href="#deep-dive-3" class="heading-anchor">#</a></h2>
+
+    <h3>Scheduled Publishing</h3>
+    <table>
+      <thead><tr><th>Approach</th><th>優點</th><th>缺點</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Cron job 每分鐘 scan</strong></td><td>簡單、reliable</td><td>最多 1 min delay</td></tr>
+        <tr><td><strong>Delayed Queue</strong> (Bull / SQS)</td><td>精確到秒</td><td>多一套 infrastructure</td></tr>
+        <tr><td><strong>DB Scheduler</strong> (pg_cron)</td><td>不需額外 service</td><td>和 DB coupling</td></tr>
+      </tbody>
+    </table>
+
+    <div class="callout">
+      <div class="callout-label">Scheduling Risk</div>
+      <p style="margin-bottom:4px">Schedule 後文章被修改？Schedule 時 lock publish version（<code>scheduled_version_id</code>），而非到時 publish 最新版。</p>
+      <p style="margin-bottom:0">Schedule task 失敗？需要 retry mechanism + alert，retry 仍失敗則 notify Chief Editor 手動處理。</p>
+    </div>
+
+    <h3>Audit Log</h3>
+    <p>每次 state transition、content modification、permission change 都記錄。<strong>Append-only</strong>，不可修改或刪除。</p>
+
+    <pre><code>audit_logs {
+  log_id:        UUID
+  timestamp:     timestamp
+  actor_id:      UUID
+  actor_role:    string
+  action:        string     // "article.publish", "article.rollback"
+  resource_id:   UUID
+  details:       JSONB      // diff, old/new value, reason
+}</code></pre>
+
+    <div class="insight">
+      <div class="insight-label">Audit Log Design Principle</div>
+      Audit log ≠ application log。Application log 給開發者 debug，可以清理。Audit log 給業務和法務，<strong>必須 immutable、長期保留</strong>。Write path 要和 business logic decouple（透過 event bus），避免 audit write failure 影響正常操作。
+    </div>
+
+    <h3>Speed vs Quality 的平衡</h3>
+    <table>
+      <thead><tr><th>面向</th><th>應該保守</th><th>可以簡化</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Publish flow</strong></td><td>必須有 review + confirmation</td><td>Breaking news fast track（Editor 以上可跳 review）</td></tr>
+        <tr><td><strong>Version history</strong></td><td>每次 save 建 version</td><td>Draft 階段可 auto-save</td></tr>
+        <tr><td><strong>Audit log</strong></td><td>所有操作必須記錄</td><td>—</td></tr>
+        <tr><td><strong>Collaboration</strong></td><td>Optimistic locking 防 overwrite</td><td>不需做到 real-time collaboration</td></tr>
+      </tbody>
+    </table>
+
+    <!-- ═══════════════════════════════════════ -->
+    <!-- 7. Trade-offs                          -->
+    <!-- ═══════════════════════════════════════ -->
+    <div class="section-divider">總結</div>
+
+    <h2 id="tradeoffs">7. Trade-offs <span class="tag tag-fundamental">tradeoff</span><a href="#tradeoffs" class="heading-anchor">#</a></h2>
+
+    <div class="qa-block">
+      <div class="qa-row">
+        <div class="qa-role you">Trade-off 1</div>
+        <div class="qa-text"><strong>Optimistic Locking vs Real-time Collaboration</strong><br>選擇 Optimistic Locking + editor presence 提示。新聞室文章通常一人主筆、一人審稿，同時編輯少。Real-time collaboration（OT/CRDT）implementation cost 極高但使用頻率低。</div>
+      </div>
+      <div class="qa-row">
+        <div class="qa-role you">Trade-off 2</div>
+        <div class="qa-text"><strong>Strict Review Flow vs Breaking News Fast Track</strong><br>設計兩條路徑：正常流程 Review → Approved → Published；Breaking news 標記後 Editor 以上可跳 review 直接 publish，但事後補審 + audit log 記錄。犧牲流程一致性，換取新聞時效性。</div>
+      </div>
+      <div class="qa-row">
+        <div class="qa-role you">Trade-off 3</div>
+        <div class="qa-text"><strong>Full Version History vs Storage Cost</strong><br>保留所有 version，不做 garbage collection。新聞文章每篇幾 KB，所有 history 的 storage cost 可忽略。但 version history 是出事時唯一救命索——rollback、釐清責任、法律舉證都靠它。極低 cost 買高價值保險。</div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<footer>
+  <div class="footer-inner">
+    <span>海選面試題目 — Reference Answer</span>
+    <span><a href="index.html">← 回到總覽</a></span>
+  </div>
+</footer>
+
+</body>
+</html>

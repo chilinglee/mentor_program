@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>題目一：設計新聞首頁 Feed — Reference Answer</title>
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<nav>
+  <div class="nav-inner">
+    <a class="nav-logo" href="index.html">海選面試題目</a>
+    <ul class="nav-links">
+      <li><a href="index.html">總覽</a></li>
+      <li><a href="topic-1.html" class="active">題目一</a></li>
+      <li><a href="topic-3.html">題目二</a></li>
+    </ul>
+  </div>
+</nav>
+
+<div class="hero">
+  <div class="container">
+    <div class="hero-eyebrow">Reference Answer — 題目一</div>
+    <h1>設計新聞首頁 Feed</h1>
+    <p class="hero-lead">整合多家媒體內容的首頁，讓使用者快速看到重要新聞並持續瀏覽。從 requirement 拆解到 architecture design，涵蓋 frontend、backend 與 infrastructure 的技術考量。</p>
+    <div class="hero-meta"><span>以下內容為參考答案，海選當天會公布希望小組深入討論的細項</span></div>
+  </div>
+</div>
+
+<div class="article-body">
+  <div class="container">
+
+    <div class="toc">
+      <div class="toc-title">Contents</div>
+      <ol>
+        <li><a href="#requirements">Requirements</a></li>
+        <li><a href="#entities">Core Entities & API</a></li>
+        <li><a href="#architecture">High-level Architecture</a></li>
+        <li><a href="#deep-dive-1">Deep Dive: Sorting & Ranking</a></li>
+        <li><a href="#deep-dive-2">Deep Dive: Caching & Pagination</a></li>
+        <li><a href="#deep-dive-3">Deep Dive: Resilience & Frontend</a></li>
+        <li><a href="#tradeoffs">Trade-offs</a></li>
+      </ol>
+    </div>
+
+    <!-- ═══════════════════════════════════════ -->
+    <!-- 1. Requirements                        -->
+    <!-- ═══════════════════════════════════════ -->
+    <h2 id="requirements">1. Requirements <span class="tag tag-fundamental">fundamental</span><a href="#requirements" class="heading-anchor">#</a></h2>
+
+    <h3>Functional Requirements</h3>
+    <table>
+      <thead><tr><th>Core (MVP)</th><th>Non-core (後續 Iteration)</th></tr></thead>
+      <tbody>
+        <tr><td>顯示多來源新聞列表</td><td>Personalized recommendation</td></tr>
+        <tr><td>按時間 / 重要性 sorting</td><td>使用者偏好設定（關注主題）</td></tr>
+        <tr><td>Infinite scroll 或 pagination</td><td>Real-time push notification（Breaking News）</td></tr>
+        <tr><td>點擊進入文章 detail page</td><td>Social interaction（按讚、分享數）</td></tr>
+        <tr><td>基本分類 filtering（政治、科技、體育）</td><td>Offline reading、bookmark</td></tr>
+        <tr><td>Mobile responsive</td><td>A/B testing sorting algorithm</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Non-functional Requirements</h3>
+    <table>
+      <thead><tr><th>NFR</th><th>Target</th><th>原因</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Low Latency</strong></td><td>首頁 load &lt; 1s (p95)</td><td>新聞是 time-sensitive，使用者不等</td></tr>
+        <tr><td><strong>High Availability</strong></td><td>99.9%</td><td>首頁是 entry point，掛了 = 整站掛了</td></tr>
+        <tr><td><strong>Scalability</strong></td><td>支撐百萬級 concurrent users</td><td>突發新聞會帶來 traffic spike</td></tr>
+        <tr><td><strong>Freshness</strong></td><td>新文章 &lt; 1-2 min 出現在 feed</td><td>新聞需要分鐘級而非秒級 freshness</td></tr>
+      </tbody>
+    </table>
+
+    <div class="insight">
+      <div class="insight-label">Success Metrics</div>
+      核心指標是 <strong>Time to First Meaningful Content</strong>（使用者多快看到第一則有意義的新聞）以及 <strong>Scroll Depth / Session Duration</strong>（使用者是否願意繼續往下看）。這兩個 metric 決定了 architecture 上要優先解決「快」和「相關」。
+    </div>
+
+    <!-- ═══════════════════════════════════════ -->
+    <!-- 2. Core Entities & API                 -->
+    <!-- ═══════════════════════════════════════ -->
+    <h2 id="entities">2. Core Entities & API <span class="tag tag-fundamental">fundamental</span><a href="#entities" class="heading-anchor">#</a></h2>
+
+    <h3>Core Entities</h3>
+    <pre><code>Article {
+  article_id:       UUID
+  title:            string
+  summary:          string
+  source:           string        // 媒體名稱
+  category:         enum          // politics, tech, sports, ...
+  published_at:     timestamp
+  thumbnail_url:    string
+  content_url:      string
+  editorial_weight: int (0-100)   // 編輯人工置頂權重
+}
+
+FeedItem {
+  article_id:   UUID
+  feed_score:   float             // 排序用的 composite score
+  position:     int               // 在 feed 中的位置
+}</code></pre>
+
+    <h3>API Design</h3>
+    <pre><code>// 首頁 Feed — cursor-based pagination
+GET /api/feed?cursor={cursor}&limit=20&category={category}
+→ { articles: [...], next_cursor: "...", has_more: true }
+
+// 文章 Detail
+GET /api/articles/{article_id}
+→ { article_id, title, content, source, published_at, ... }
+
+// Content Ingestion（internal）
+POST /api/ingest
+→ { article_id, status: "accepted" | "duplicate" }</code></pre>
+
+    <div class="callout">
+      <div class="callout-label">Deduplication</div>
+      同一則新聞可能從多個來源進來。用 URL fingerprint 或標題相似度（Jaccard / SimHash）做 dedup，保留最早或最權威的版本。
+    </div>
+
+    <!-- ═══════════════════════════════════════ -->
+    <!-- 3. High-level Architecture             -->
+    <!-- ═══════════════════════════════════════ -->
+    <h2 id="architecture">3. High-level Architecture <span class="tag tag-fundamental">fundamental</span><a href="#architecture" class="heading-anchor">#</a></h2>
+
+    <p>整體拆為三層：<strong>Content Ingestion Layer</strong>（從各媒體收集資料）、<strong>Feed Service Layer</strong>（sorting、caching、pagination）、<strong>Presentation Layer</strong>（frontend rendering）。</p>
+
+    <div class="diagram">
+      <div class="diagram-label">Figure 1 — News Feed High-level Architecture</div>
+      <svg viewBox="0 0 680 280" xmlns="http://www.w3.org/2000/svg" style="padding:20px">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M2 1L8 5L2 9" fill="none" stroke="#999" stroke-width="1.5" stroke-linecap="round"/>
+          </marker>
+        </defs>
+        <rect x="20" y="20" width="120" height="40" rx="6" fill="#f0f5ff" stroke="#93c5fd" stroke-width="1"/>
+        <text x="80" y="44" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="11" fill="#1e40af">Source A (RSS)</text>
+        <rect x="20" y="70" width="120" height="40" rx="6" fill="#f0f5ff" stroke="#93c5fd" stroke-width="1"/>
+        <text x="80" y="94" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="11" fill="#1e40af">Source B (API)</text>
+        <rect x="20" y="120" width="120" height="40" rx="6" fill="#f0f5ff" stroke="#93c5fd" stroke-width="1"/>
+        <text x="80" y="144" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="11" fill="#1e40af">Source C (Webhook)</text>
+        <rect x="200" y="50" width="130" height="80" rx="6" fill="#fef3ee" stroke="#fed7aa" stroke-width="1"/>
+        <text x="265" y="78" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="11" font-weight="500" fill="#92400e">Content Ingestion</text>
+        <text x="265" y="96" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="10" fill="#c2410c">Normalize + Dedup</text>
+        <text x="265" y="112" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="10" fill="#c2410c">→ Kafka → DB</text>
+        <rect x="390" y="50" width="120" height="80" rx="6" fill="#f0fdf4" stroke="#86efac" stroke-width="1"/>
+        <text x="450" y="78" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="11" font-weight="500" fill="#166534">Feed Service</text>
+        <text x="450" y="96" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="10" fill="#166534">Sort + Paginate</text>
+        <text x="450" y="112" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="10" fill="#166534">Redis Cache</text>
+        <rect x="570" y="20" width="90" height="40" rx="6" fill="#eef0fa" stroke="#93c5fd" stroke-width="1"/>
+        <text x="615" y="44" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="11" fill="#3558c4">CDN</text>
+        <rect x="570" y="90" width="90" height="40" rx="6" fill="#eef0fa" stroke="#93c5fd" stroke-width="1"/>
+        <text x="615" y="114" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="11" fill="#3558c4">Client (SPA)</text>
+        <rect x="280" y="180" width="100" height="40" rx="6" fill="#f2f2f2" stroke="#cec8bc" stroke-width="1"/>
+        <text x="330" y="204" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="11" fill="#6b6560">PostgreSQL</text>
+        <rect x="420" y="180" width="100" height="40" rx="6" fill="#f2f2f2" stroke="#cec8bc" stroke-width="1"/>
+        <text x="470" y="204" text-anchor="middle" font-family="DM Sans,sans-serif" font-size="11" fill="#6b6560">Elasticsearch</text>
+        <line x1="140" y1="40" x2="200" y2="70" stroke="#d1d5db" stroke-width="1" marker-end="url(#arr)"/>
+        <line x1="140" y1="90" x2="200" y2="90" stroke="#d1d5db" stroke-width="1" marker-end="url(#arr)"/>
+        <line x1="140" y1="140" x2="200" y2="110" stroke="#d1d5db" stroke-width="1" marker-end="url(#arr)"/>
+        <line x1="330" y1="90" x2="390" y2="90" stroke="#d1d5db" stroke-width="1" marker-end="url(#arr)"/>
+        <line x1="510" y1="70" x2="570" y2="45" stroke="#d1d5db" stroke-width="1" marker-end="url(#arr)"/>
+        <line x1="510" y1="100" x2="570" y2="108" stroke="#d1d5db" stroke-width="1" marker-end="url(#arr)"/>
+        <line x1="265" y1="130" x2="310" y2="180" stroke="#d1d5db" stroke-width="1" marker-end="url(#arr)"/>
+        <line x1="290" y1="130" x2="450" y2="180" stroke="#d1d5db" stroke-width="1" marker-end="url(#arr)"/>
+        <line x1="450" y1="130" x2="350" y2="180" stroke="#d1d5db" stroke-width="1" marker-end="url(#arr)"/>
+      </svg>
+    </div>
+
+    <p><strong>Data Flow：</strong>媒體來源 → Content Ingestion Service（normalize + dedup）→ Kafka → Consumer 寫入 PostgreSQL + Elasticsearch → Feed Service 從 Redis sorted set 提供 sorted feed → CDN cache → Client。</p>
+
+    <!-- ═══════════════════════════════════════ -->
+    <!-- 4. Deep Dive: Sorting                  -->
+    <!-- ═══════════════════════════════════════ -->
+    <div class="section-divider">Deep Dives</div>
+
+    <h2 id="deep-dive-1">4. Deep Dive: Sorting & Ranking <span class="tag tag-advanced">deep dive</span><a href="#deep-dive-1" class="heading-anchor">#</a></h2>
+
+    <p>首頁 sorting 不是單純按時間，而是綜合多個 signal。MVP 階段可用 <strong>weighted score formula</strong>：</p>
+
+    <pre><code>feed_score = w1 * recency_score     // Time decay，越新越高
+           + w2 * editorial_weight   // 編輯人工置頂權重
+           + w3 * source_authority    // 媒體來源可信度
+           + w4 * category_boost     // 分類加權（如突發新聞）</code></pre>
+
+    <p><strong>Time Decay Function。</strong>常見做法是 exponential decay 或 Hacker News 式的 <code>score / (T + 2)^gravity</code>，讓新聞在幾小時後自然下沉。</p>
+
+    <table>
+      <thead><tr><th>Strategy</th><th>優點</th><th>缺點</th></tr></thead>
+      <tbody>
+        <tr><td>Chronological</td><td>簡單、可預測</td><td>重要但稍早的新聞被淹沒</td></tr>
+        <tr><td>Weighted Formula</td><td>平衡時效與重要性</td><td>權重調整需要 iteration</td></tr>
+        <tr><td>Personalized (ML)</td><td>提升 user engagement</td><td>Cold start problem、filter bubble</td></tr>
+      </tbody>
+    </table>
+
+    <div class="insight">
+      <div class="insight-label">MVP 建議</div>
+      先做 weighted formula + 編輯手動置頂，上線後收集 user behavior data（CTR、dwell time），再 iterate 到 personalized recommendation。不要一開始就做 ML sorting。
+    </div>
+
+    <!-- ═══════════════════════════════════════ -->
+    <!-- 5. Deep Dive: Caching & Pagination     -->
+    <!-- ═══════════════════════════════════════ -->
+    <h2 id="deep-dive-2">5. Deep Dive: Caching & Pagination <span class="tag tag-advanced">deep dive</span><a href="#deep-dive-2" class="heading-anchor">#</a></h2>
+
+    <p><strong>Multi-layer Caching。</strong>首頁 Feed 是 read-heavy / write-light 的場景，非常適合 caching。</p>
+
+    <table>
+      <thead><tr><th>Cache Layer</th><th>內容</th><th>TTL</th></tr></thead>
+      <tbody>
+        <tr><td><strong>CDN</strong></td><td>首頁前 N 則的 JSON response</td><td>30-60 秒</td></tr>
+        <tr><td><strong>Redis</strong></td><td>排好序的 feed sorted set</td><td>1-5 分鐘</td></tr>
+        <tr><td><strong>Browser</strong></td><td>Service Worker offline cache</td><td>Stale-while-revalidate</td></tr>
+      </tbody>
+    </table>
+
+    <div class="callout">
+      <div class="callout-label">Stale-While-Revalidate Pattern</div>
+      CDN 和 browser 都可以用 <code>Cache-Control: stale-while-revalidate</code>。使用者先看到 cached version（秒開），背景同時向 origin 拉最新版。新聞場景 30-60 秒的 staleness 完全可以接受。
+    </div>
+
+    <p><strong>Cursor-based Pagination。</strong>新聞 feed 不適合用 offset-based（新內容不斷插入會導致 duplicate 或 skip），改用 cursor（上一頁最後一則的 <code>feed_score</code> + <code>article_id</code>）作為下一頁起點。</p>
+
+    <pre><code>GET /api/feed?cursor=eyJzY29yZSI6ODUuMywidCI6MTcxMzE...&limit=20
+
+→ { articles: [...], next_cursor: "...", has_more: true }</code></pre>
+
+    <!-- ═══════════════════════════════════════ -->
+    <!-- 6. Deep Dive: Resilience & Frontend    -->
+    <!-- ═══════════════════════════════════════ -->
+    <h2 id="deep-dive-3">6. Deep Dive: Resilience & Frontend <span class="tag tag-advanced">deep dive</span><a href="#deep-dive-3" class="heading-anchor">#</a></h2>
+
+    <p><strong>Graceful Degradation。</strong>首頁的第一優先是「有東西可看」，哪怕是 30 秒前的 cache 也比白屏好。每一層都要有 fallback：</p>
+
+    <table>
+      <thead><tr><th>Scenario</th><th>Fallback</th></tr></thead>
+      <tbody>
+        <tr><td>CDN down</td><td>Hit origin server</td></tr>
+        <tr><td>Origin down</td><td>Serve from Redis cache</td></tr>
+        <tr><td>Redis down</td><td>Serve from browser Service Worker cache</td></tr>
+        <tr><td>某家媒體 API timeout</td><td>用 cache 中該來源最後成功的資料（設 2s timeout）</td></tr>
+        <tr><td>使用者 offline</td><td>Service Worker 顯示最近 feed + 「offline」提示</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>Content Update UX。</strong>使用者瀏覽時有新內容進來，不要直接插入導致 layout shift。改為頂部顯示「有 N 則新內容」提示條，使用者點擊後才 refresh（Twitter / X pattern）。</p>
+
+    <p><strong>Frontend Performance。</strong></p>
+    <table>
+      <thead><tr><th>技術</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td><code>IntersectionObserver</code></td><td>Infinite scroll trigger，比 scroll event + debounce 高效</td></tr>
+        <tr><td><code>loading="lazy"</code> + <code>srcset</code></td><td>Image lazy loading + responsive sizing</td></tr>
+        <tr><td>BlurHash / LQIP</td><td>Low-quality image placeholder，避免 layout shift</td></tr>
+        <tr><td>Virtual Scrolling</td><td>只 render viewport 內的 DOM（<code>@tanstack/virtual</code>）</td></tr>
+        <tr><td>SSR / Streaming</td><td>首屏 Server-Side Rendering，確保 SEO + FCP</td></tr>
+      </tbody>
+    </table>
+
+    <!-- ═══════════════════════════════════════ -->
+    <!-- 7. Trade-offs                          -->
+    <!-- ═══════════════════════════════════════ -->
+    <div class="section-divider">總結</div>
+
+    <h2 id="tradeoffs">7. Trade-offs <span class="tag tag-fundamental">tradeoff</span><a href="#tradeoffs" class="heading-anchor">#</a></h2>
+
+    <div class="qa-block">
+      <div class="qa-row">
+        <div class="qa-role you">Trade-off 1</div>
+        <div class="qa-text"><strong>Cache Freshness vs Response Speed</strong><br>選擇 30-60 秒 CDN TTL，犧牲即時性換取秒開體驗。新聞不需要 millisecond-level freshness，分鐘級對使用者已經足夠。</div>
+      </div>
+      <div class="qa-row">
+        <div class="qa-role you">Trade-off 2</div>
+        <div class="qa-text"><strong>Weighted Sorting vs ML Personalization</strong><br>MVP 選 weighted formula + 編輯置頂。沒有 user behavior data 前做 ML 沒意義，先上線收集 data 再 iterate。</div>
+      </div>
+      <div class="qa-row">
+        <div class="qa-role you">Trade-off 3</div>
+        <div class="qa-text"><strong>Cursor Pagination vs Offset Pagination</strong><br>選 cursor-based。雖然 implementation 稍複雜且不能跳頁，但 offset 在持續有新內容插入的 feed 場景會導致 duplicate / skip，UX 更差。</div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<footer>
+  <div class="footer-inner">
+    <span>海選面試題目 — Reference Answer</span>
+    <span><a href="index.html">← 回到總覽</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
