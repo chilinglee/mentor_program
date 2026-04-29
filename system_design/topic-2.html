@@ -13,8 +13,8 @@
     <a class="nav-logo" href="index.html">海選面試題目</a>
     <ul class="nav-links">
       <li><a href="index.html">總覽</a></li>
-      <li><a href="topic-1.html">題目一</a></li>
-      <li><a href="topic-3.html">題目二</a></li>
+      <li><a href="topic-1.html">場景一</a></li>
+      <li><a href="topic-3.html">場景二</a></li>
     </ul>
   </div>
 </nav>
@@ -48,26 +48,32 @@
     <!-- ═══════════════════════════════════════ -->
     <h2 id="requirements">1. Requirements <span class="tag tag-fundamental">fundamental</span><a href="#requirements" class="heading-anchor">#</a></h2>
 
-    <h3>Functional Requirements</h3>
+    <h3>功能性需求（Functional Requirements）</h3>
+    <p style="margin-bottom:12px;color:#6b7280;font-size:13px">以下功能清單有輕重之分，請思考哪些是第一版必須具備的。</p>
     <table>
-      <thead><tr><th>Core (MVP)</th><th>Non-core (後續 Iteration)</th></tr></thead>
+      <thead><tr><th>需求項目</th><th>說明</th></tr></thead>
       <tbody>
-        <tr><td>Full-text search：輸入 keyword 回傳相關文章</td><td>Faceted search（按日期、來源、分類 filter）</td></tr>
-        <tr><td>Autocomplete：輸入時即時顯示 suggestion</td><td>Typo tolerance / fuzzy match</td></tr>
-        <tr><td>Trending queries：空輸入時顯示熱門搜尋</td><td>Semantic search / 同義詞擴展</td></tr>
-        <tr><td>Search history：顯示使用者最近搜尋</td><td>Search analytics dashboard</td></tr>
-        <tr><td>Search result page with pagination</td><td>Voice search</td></tr>
+        <tr><td><strong>全文搜尋（Full-text Search）</strong></td><td>使用者輸入關鍵字後，回傳相關文章列表</td></tr>
+        <tr><td><strong>自動補全（Autocomplete）</strong></td><td>使用者輸入時即時顯示搜尋建議，降低輸入成本</td></tr>
+        <tr><td><strong>熱門搜尋（Trending Queries）</strong></td><td>輸入框為空時，顯示當前最多人搜尋的關鍵字</td></tr>
+        <tr><td><strong>搜尋紀錄（Search History）</strong></td><td>顯示使用者最近的搜尋關鍵字，方便重複查找</td></tr>
+        <tr><td><strong>搜尋結果頁面與分頁</strong></td><td>以分頁方式呈現搜尋結果，避免一次回傳過多資料</td></tr>
+        <tr><td><strong>條件篩選（Faceted Search）</strong></td><td>支援依日期、來源、分類等條件過濾搜尋結果</td></tr>
+        <tr><td><strong>容錯搜尋（Typo Tolerance / Fuzzy Match）</strong></td><td>輸入有錯字或近似詞仍能找到相關結果</td></tr>
+        <tr><td><strong>語意搜尋（Semantic Search）</strong></td><td>理解搜尋意圖，支援同義詞擴展與概念相似匹配</td></tr>
+        <tr><td><strong>搜尋分析儀表板（Search Analytics）</strong></td><td>提供搜尋行為數據，供編輯室了解熱門話題</td></tr>
+        <tr><td><strong>語音搜尋（Voice Search）</strong></td><td>支援語音輸入作為搜尋方式</td></tr>
       </tbody>
     </table>
 
-    <h3>Non-functional Requirements</h3>
+    <h3>非功能性需求（Non-functional Requirements）</h3>
     <table>
-      <thead><tr><th>NFR</th><th>Target</th><th>原因</th></tr></thead>
+      <thead><tr><th>需求項目</th><th>目標</th><th>原因</th></tr></thead>
       <tbody>
-        <tr><td><strong>Autocomplete Latency</strong></td><td>&lt; 50ms (p95)</td><td>使用者期待打字時即時回應</td></tr>
-        <tr><td><strong>Search Latency</strong></td><td>&lt; 200ms (p95)</td><td>Full-text search 可以比 autocomplete 慢一些</td></tr>
-        <tr><td><strong>Availability</strong></td><td>99.9%</td><td>Search 掛了使用者找不到內容</td></tr>
-        <tr><td><strong>Relevance</strong></td><td>Top 5 results 命中率 &gt; 80%</td><td>Search 沒用 = 沒人用</td></tr>
+        <tr><td><strong>自動補全延遲（Autocomplete Latency）</strong></td><td>&lt; 50ms (p95)</td><td>使用者期待打字時即時回應</td></tr>
+        <tr><td><strong>搜尋延遲（Search Latency）</strong></td><td>&lt; 200ms (p95)</td><td>全文搜尋可以比自動補全稍慢</td></tr>
+        <tr><td><strong>高可用性（Availability）</strong></td><td>99.9%</td><td>搜尋服務故障等於使用者找不到任何內容</td></tr>
+        <tr><td><strong>搜尋相關性（Relevance）</strong></td><td>前 5 筆命中率 &gt; 80%</td><td>搜尋結果不準確等於沒人使用</td></tr>
       </tbody>
     </table>
 

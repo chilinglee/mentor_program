@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>題目一：設計新聞首頁 Feed — Reference Answer</title>
+  <title>題目一：設計新聞首頁動態（Feed）— 參考答案</title>
   <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
@@ -13,17 +13,17 @@
     <a class="nav-logo" href="index.html">海選面試題目</a>
     <ul class="nav-links">
       <li><a href="index.html">總覽</a></li>
-      <li><a href="topic-1.html" class="active">題目一</a></li>
-      <li><a href="topic-3.html">題目二</a></li>
+      <li><a href="topic-1.html" class="active">場景一</a></li>
+      <li><a href="topic-3.html">場景二</a></li>
     </ul>
   </div>
 </nav>
 
 <div class="hero">
   <div class="container">
-    <div class="hero-eyebrow">Reference Answer — 題目一</div>
-    <h1>設計新聞首頁 Feed</h1>
-    <p class="hero-lead">整合多家媒體內容的首頁，讓使用者快速看到重要新聞並持續瀏覽。從 requirement 拆解到 architecture design，涵蓋 frontend、backend 與 infrastructure 的技術考量。</p>
+    <div class="hero-eyebrow">參考答案 — 題目一</div>
+    <h1>設計新聞首頁動態消息（News Feed）</h1>
+    <p class="hero-lead">你們要為一個新聞平台設計首頁。首頁會整合多家媒體內容，讓使用者快速看到重要新聞，並持續向下瀏覽更多文章。</p>
     <div class="hero-meta"><span>以下內容為參考答案，海選當天會公布希望小組深入討論的細項</span></div>
   </div>
 </div>
@@ -32,58 +32,65 @@
   <div class="container">
 
     <div class="toc">
-      <div class="toc-title">Contents</div>
+      <div class="toc-title">目錄</div>
       <ol>
-        <li><a href="#requirements">Requirements</a></li>
-        <li><a href="#entities">Core Entities & API</a></li>
-        <li><a href="#architecture">High-level Architecture</a></li>
-        <li><a href="#deep-dive-1">Deep Dive: Sorting & Ranking</a></li>
-        <li><a href="#deep-dive-2">Deep Dive: Caching & Pagination</a></li>
-        <li><a href="#deep-dive-3">Deep Dive: Resilience & Frontend</a></li>
-        <li><a href="#tradeoffs">Trade-offs</a></li>
+        <li><a href="#requirements">需求分析</a></li>
+        <li><a href="#entities">核心資料模型與 API</a></li>
+        <li><a href="#architecture">高階架構</a></li>
+        <li><a href="#deep-dive-1">深入探討：排序與評分</a></li>
+        <li><a href="#deep-dive-2">深入探討：快取與分頁</a></li>
+        <li><a href="#deep-dive-3">深入探討：容錯與前端</a></li>
+        <li><a href="#tradeoffs">設計取捨</a></li>
       </ol>
     </div>
 
     <!-- ═══════════════════════════════════════ -->
     <!-- 1. Requirements                        -->
     <!-- ═══════════════════════════════════════ -->
-    <h2 id="requirements">1. Requirements <span class="tag tag-fundamental">fundamental</span><a href="#requirements" class="heading-anchor">#</a></h2>
+    <h2 id="requirements">1. 需求分析（Requirements）<span class="tag tag-fundamental">fundamental</span><a href="#requirements" class="heading-anchor">#</a></h2>
 
-    <h3>Functional Requirements</h3>
+    <h3>功能性需求（Functional Requirements）</h3>
+    <p style="margin-bottom:12px;color:#6b7280;font-size:13px">以下功能清單有輕重之分，請思考哪些是第一版必須具備的。</p>
     <table>
-      <thead><tr><th>Core (MVP)</th><th>Non-core (後續 Iteration)</th></tr></thead>
+      <thead><tr><th>需求項目</th><th>說明</th></tr></thead>
       <tbody>
-        <tr><td>顯示多來源新聞列表</td><td>Personalized recommendation</td></tr>
-        <tr><td>按時間 / 重要性 sorting</td><td>使用者偏好設定（關注主題）</td></tr>
-        <tr><td>Infinite scroll 或 pagination</td><td>Real-time push notification（Breaking News）</td></tr>
-        <tr><td>點擊進入文章 detail page</td><td>Social interaction（按讚、分享數）</td></tr>
-        <tr><td>基本分類 filtering（政治、科技、體育）</td><td>Offline reading、bookmark</td></tr>
-        <tr><td>Mobile responsive</td><td>A/B testing sorting algorithm</td></tr>
+        <tr><td><strong>多來源新聞列表</strong></td><td>整合多家媒體內容，在單一首頁呈現各來源文章</td></tr>
+        <tr><td><strong>依時間／重要性排序（Sorting）</strong></td><td>結合發布時間與編輯權重，讓最值得看的新聞排在前面</td></tr>
+        <tr><td><strong>個人化推薦（Personalized Recommendation）</strong></td><td>根據使用者的閱讀行為，推薦符合其興趣的內容</td></tr>
+        <tr><td><strong>無限捲動或分頁（Infinite Scroll / Pagination）</strong></td><td>使用者向下捲動時自動載入更多文章，不需手動翻頁</td></tr>
+        <tr><td><strong>使用者偏好設定</strong></td><td>讓使用者選擇關注的主題或媒體來源，影響動態內容</td></tr>
+        <tr><td><strong>文章詳細頁面</strong></td><td>點擊動態中的文章後，可進入完整內容頁面閱讀</td></tr>
+        <tr><td><strong>即時推播通知（Breaking News Push Notification）</strong></td><td>重大事件發生時，主動推送通知提醒使用者</td></tr>
+        <tr><td><strong>基本分類篩選（Filtering）</strong></td><td>依政治、科技、體育等類別篩選，讓使用者快速找到感興趣的內容</td></tr>
+        <tr><td><strong>社群互動功能</strong></td><td>顯示按讚數與分享數，反映文章熱度</td></tr>
+        <tr><td><strong>手機響應式設計（Mobile Responsive）</strong></td><td>介面在各種螢幕尺寸下均可正常使用</td></tr>
+        <tr><td><strong>離線閱讀與書籤（Offline Reading / Bookmark）</strong></td><td>使用者可儲存文章，在無網路時仍可閱讀</td></tr>
+        <tr><td><strong>排序演算法 A/B 測試</strong></td><td>同時測試多種排序策略，透過數據找出最佳配置</td></tr>
       </tbody>
     </table>
 
-    <h3>Non-functional Requirements</h3>
+    <h3>非功能性需求（Non-functional Requirements）</h3>
     <table>
-      <thead><tr><th>NFR</th><th>Target</th><th>原因</th></tr></thead>
+      <thead><tr><th>需求項目</th><th>目標</th><th>原因</th></tr></thead>
       <tbody>
-        <tr><td><strong>Low Latency</strong></td><td>首頁 load &lt; 1s (p95)</td><td>新聞是 time-sensitive，使用者不等</td></tr>
-        <tr><td><strong>High Availability</strong></td><td>99.9%</td><td>首頁是 entry point，掛了 = 整站掛了</td></tr>
-        <tr><td><strong>Scalability</strong></td><td>支撐百萬級 concurrent users</td><td>突發新聞會帶來 traffic spike</td></tr>
-        <tr><td><strong>Freshness</strong></td><td>新文章 &lt; 1-2 min 出現在 feed</td><td>新聞需要分鐘級而非秒級 freshness</td></tr>
+        <tr><td><strong>低延遲（Low Latency）</strong></td><td>首頁載入 &lt; 1s (p95)</td><td>新聞對時效性要求高，使用者不等</td></tr>
+        <tr><td><strong>高可用性（High Availability）</strong></td><td>99.9%</td><td>首頁是入口，掛了等於整站掛了</td></tr>
+        <tr><td><strong>可擴展性（Scalability）</strong></td><td>支撐百萬級同時在線用戶</td><td>突發新聞會帶來流量暴增</td></tr>
+        <tr><td><strong>資料新鮮度（Freshness）</strong></td><td>新文章 &lt; 1-2 分鐘出現在動態</td><td>新聞需要分鐘級而非秒級的即時性</td></tr>
       </tbody>
     </table>
 
     <div class="insight">
-      <div class="insight-label">Success Metrics</div>
-      核心指標是 <strong>Time to First Meaningful Content</strong>（使用者多快看到第一則有意義的新聞）以及 <strong>Scroll Depth / Session Duration</strong>（使用者是否願意繼續往下看）。這兩個 metric 決定了 architecture 上要優先解決「快」和「相關」。
+      <div class="insight-label">成效指標</div>
+      核心指標是<strong>首次有意義內容出現時間（Time to First Meaningful Content）</strong>，以及<strong>頁面捲動深度與停留時長（Scroll Depth / Session Duration）</strong>。這兩個指標決定了架構上要優先解決「快」和「相關」。
     </div>
 
     <!-- ═══════════════════════════════════════ -->
     <!-- 2. Core Entities & API                 -->
     <!-- ═══════════════════════════════════════ -->
-    <h2 id="entities">2. Core Entities & API <span class="tag tag-fundamental">fundamental</span><a href="#entities" class="heading-anchor">#</a></h2>
+    <h2 id="entities">2. 核心資料模型與 API（Core Entities & API）<span class="tag tag-fundamental">fundamental</span><a href="#entities" class="heading-anchor">#</a></h2>
 
-    <h3>Core Entities</h3>
+    <h3>核心資料實體</h3>
     <pre><code>Article {
   article_id:       UUID
   title:            string
@@ -102,7 +109,7 @@ FeedItem {
   position:     int               // 在 feed 中的位置
 }</code></pre>
 
-    <h3>API Design</h3>
+    <h3>API 設計</h3>
     <pre><code>// 首頁 Feed — cursor-based pagination
 GET /api/feed?cursor={cursor}&limit=20&category={category}
 → { articles: [...], next_cursor: "...", has_more: true }
@@ -116,16 +123,16 @@ POST /api/ingest
 → { article_id, status: "accepted" | "duplicate" }</code></pre>
 
     <div class="callout">
-      <div class="callout-label">Deduplication</div>
-      同一則新聞可能從多個來源進來。用 URL fingerprint 或標題相似度（Jaccard / SimHash）做 dedup，保留最早或最權威的版本。
+      <div class="callout-label">去重機制（Deduplication）</div>
+      同一則新聞可能從多個來源進來。用 URL 指紋（URL Fingerprint）或標題相似度（Jaccard / SimHash）做去重，保留最早或最權威的版本。
     </div>
 
     <!-- ═══════════════════════════════════════ -->
     <!-- 3. High-level Architecture             -->
     <!-- ═══════════════════════════════════════ -->
-    <h2 id="architecture">3. High-level Architecture <span class="tag tag-fundamental">fundamental</span><a href="#architecture" class="heading-anchor">#</a></h2>
+    <h2 id="architecture">3. 高階架構（High-level Architecture）<span class="tag tag-fundamental">fundamental</span><a href="#architecture" class="heading-anchor">#</a></h2>
 
-    <p>整體拆為三層：<strong>Content Ingestion Layer</strong>（從各媒體收集資料）、<strong>Feed Service Layer</strong>（sorting、caching、pagination）、<strong>Presentation Layer</strong>（frontend rendering）。</p>
+    <p>整體拆為三層：<strong>Content Ingestion Layer</strong>（從各媒體收集資料）、<strong>Feed Service Layer</strong>（排序、快取、分頁）、<strong>Presentation Layer</strong>（前端渲染）。</p>
 
     <div class="diagram">
       <div class="diagram-label">Figure 1 — News Feed High-level Architecture</div>
@@ -169,60 +176,60 @@ POST /api/ingest
       </svg>
     </div>
 
-    <p><strong>Data Flow：</strong>媒體來源 → Content Ingestion Service（normalize + dedup）→ Kafka → Consumer 寫入 PostgreSQL + Elasticsearch → Feed Service 從 Redis sorted set 提供 sorted feed → CDN cache → Client。</p>
+    <p><strong>資料流向：</strong>媒體來源 → Content Ingestion Service（標準化 + 去重）→ Kafka → Consumer 寫入 PostgreSQL + Elasticsearch → Feed Service 從 Redis Sorted Set 提供排序後的動態 → CDN 快取 → 用戶端。</p>
 
     <!-- ═══════════════════════════════════════ -->
     <!-- 4. Deep Dive: Sorting                  -->
     <!-- ═══════════════════════════════════════ -->
-    <div class="section-divider">Deep Dives</div>
+    <div class="section-divider">深入探討</div>
 
-    <h2 id="deep-dive-1">4. Deep Dive: Sorting & Ranking <span class="tag tag-advanced">deep dive</span><a href="#deep-dive-1" class="heading-anchor">#</a></h2>
+    <h2 id="deep-dive-1">4. 深入探討：排序與評分（Sorting & Ranking）<span class="tag tag-advanced">deep dive</span><a href="#deep-dive-1" class="heading-anchor">#</a></h2>
 
-    <p>首頁 sorting 不是單純按時間，而是綜合多個 signal。MVP 階段可用 <strong>weighted score formula</strong>：</p>
+    <p>首頁排序不是單純按時間，而是綜合多個訊號（Signal）。MVP 階段可用<strong>加權評分公式（Weighted Score Formula）</strong>：</p>
 
     <pre><code>feed_score = w1 * recency_score     // Time decay，越新越高
            + w2 * editorial_weight   // 編輯人工置頂權重
            + w3 * source_authority    // 媒體來源可信度
            + w4 * category_boost     // 分類加權（如突發新聞）</code></pre>
 
-    <p><strong>Time Decay Function。</strong>常見做法是 exponential decay 或 Hacker News 式的 <code>score / (T + 2)^gravity</code>，讓新聞在幾小時後自然下沉。</p>
+    <p><strong>時間衰減函數（Time Decay Function）。</strong>常見做法是指數衰減（Exponential Decay）或 Hacker News 式的 <code>score / (T + 2)^gravity</code>，讓新聞在幾小時後自然下沉。</p>
 
     <table>
-      <thead><tr><th>Strategy</th><th>優點</th><th>缺點</th></tr></thead>
+      <thead><tr><th>排序策略</th><th>優點</th><th>缺點</th></tr></thead>
       <tbody>
-        <tr><td>Chronological</td><td>簡單、可預測</td><td>重要但稍早的新聞被淹沒</td></tr>
-        <tr><td>Weighted Formula</td><td>平衡時效與重要性</td><td>權重調整需要 iteration</td></tr>
-        <tr><td>Personalized (ML)</td><td>提升 user engagement</td><td>Cold start problem、filter bubble</td></tr>
+        <tr><td>按時間排序（Chronological）</td><td>簡單、可預測</td><td>重要但稍早的新聞被淹沒</td></tr>
+        <tr><td>加權公式（Weighted Formula）</td><td>平衡時效與重要性</td><td>權重調整需要反覆迭代</td></tr>
+        <tr><td>個人化推薦（ML）</td><td>提升使用者黏著度</td><td>冷啟動問題（Cold Start）、過濾泡沫（Filter Bubble）</td></tr>
       </tbody>
     </table>
 
     <div class="insight">
       <div class="insight-label">MVP 建議</div>
-      先做 weighted formula + 編輯手動置頂，上線後收集 user behavior data（CTR、dwell time），再 iterate 到 personalized recommendation。不要一開始就做 ML sorting。
+      先做加權公式 + 編輯手動置頂，上線後收集用戶行為數據（CTR、停留時長），再迭代到個人化推薦。不要一開始就做機器學習排序。
     </div>
 
     <!-- ═══════════════════════════════════════ -->
     <!-- 5. Deep Dive: Caching & Pagination     -->
     <!-- ═══════════════════════════════════════ -->
-    <h2 id="deep-dive-2">5. Deep Dive: Caching & Pagination <span class="tag tag-advanced">deep dive</span><a href="#deep-dive-2" class="heading-anchor">#</a></h2>
+    <h2 id="deep-dive-2">5. 深入探討：快取與分頁（Caching & Pagination）<span class="tag tag-advanced">deep dive</span><a href="#deep-dive-2" class="heading-anchor">#</a></h2>
 
-    <p><strong>Multi-layer Caching。</strong>首頁 Feed 是 read-heavy / write-light 的場景，非常適合 caching。</p>
+    <p><strong>多層快取架構（Multi-layer Caching）。</strong>首頁動態是讀取密集（Read-heavy）、寫入稀少（Write-light）的場景，非常適合快取。</p>
 
     <table>
-      <thead><tr><th>Cache Layer</th><th>內容</th><th>TTL</th></tr></thead>
+      <thead><tr><th>快取層</th><th>內容</th><th>快取時效（TTL）</th></tr></thead>
       <tbody>
-        <tr><td><strong>CDN</strong></td><td>首頁前 N 則的 JSON response</td><td>30-60 秒</td></tr>
-        <tr><td><strong>Redis</strong></td><td>排好序的 feed sorted set</td><td>1-5 分鐘</td></tr>
-        <tr><td><strong>Browser</strong></td><td>Service Worker offline cache</td><td>Stale-while-revalidate</td></tr>
+        <tr><td><strong>CDN</strong></td><td>首頁前 N 則 JSON 回應</td><td>30-60 秒</td></tr>
+        <tr><td><strong>Redis</strong></td><td>已排序的動態 Sorted Set</td><td>1-5 分鐘</td></tr>
+        <tr><td><strong>瀏覽器</strong></td><td>Service Worker 離線快取</td><td>Stale-while-revalidate</td></tr>
       </tbody>
     </table>
 
     <div class="callout">
-      <div class="callout-label">Stale-While-Revalidate Pattern</div>
-      CDN 和 browser 都可以用 <code>Cache-Control: stale-while-revalidate</code>。使用者先看到 cached version（秒開），背景同時向 origin 拉最新版。新聞場景 30-60 秒的 staleness 完全可以接受。
+      <div class="callout-label">Stale-While-Revalidate 模式</div>
+      CDN 和瀏覽器都可以設定 <code>Cache-Control: stale-while-revalidate</code>。使用者先看到快取版本（秒開），背景同時向原始伺服器拉取最新版。新聞場景 30-60 秒的過期容忍度完全可以接受。
     </div>
 
-    <p><strong>Cursor-based Pagination。</strong>新聞 feed 不適合用 offset-based（新內容不斷插入會導致 duplicate 或 skip），改用 cursor（上一頁最後一則的 <code>feed_score</code> + <code>article_id</code>）作為下一頁起點。</p>
+    <p><strong>游標分頁（Cursor-based Pagination）。</strong>新聞動態不適合用位移分頁（Offset-based）——新內容不斷插入會導致重複或跳過資料，改用游標（上一頁最後一則的 <code>feed_score</code> + <code>article_id</code>）作為下一頁起點。</p>
 
     <pre><code>GET /api/feed?cursor=eyJzY29yZSI6ODUuMywidCI6MTcxMzE...&limit=20
 
@@ -231,32 +238,32 @@ POST /api/ingest
     <!-- ═══════════════════════════════════════ -->
     <!-- 6. Deep Dive: Resilience & Frontend    -->
     <!-- ═══════════════════════════════════════ -->
-    <h2 id="deep-dive-3">6. Deep Dive: Resilience & Frontend <span class="tag tag-advanced">deep dive</span><a href="#deep-dive-3" class="heading-anchor">#</a></h2>
+    <h2 id="deep-dive-3">6. 深入探討：容錯與前端（Resilience & Frontend）<span class="tag tag-advanced">deep dive</span><a href="#deep-dive-3" class="heading-anchor">#</a></h2>
 
-    <p><strong>Graceful Degradation。</strong>首頁的第一優先是「有東西可看」，哪怕是 30 秒前的 cache 也比白屏好。每一層都要有 fallback：</p>
+    <p><strong>優雅降級（Graceful Degradation）。</strong>首頁的第一優先是「有東西可看」，哪怕是 30 秒前的快取也比白屏好。每一層都要有備援方案：</p>
 
     <table>
-      <thead><tr><th>Scenario</th><th>Fallback</th></tr></thead>
+      <thead><tr><th>異常情境</th><th>備援方案</th></tr></thead>
       <tbody>
-        <tr><td>CDN down</td><td>Hit origin server</td></tr>
-        <tr><td>Origin down</td><td>Serve from Redis cache</td></tr>
-        <tr><td>Redis down</td><td>Serve from browser Service Worker cache</td></tr>
-        <tr><td>某家媒體 API timeout</td><td>用 cache 中該來源最後成功的資料（設 2s timeout）</td></tr>
-        <tr><td>使用者 offline</td><td>Service Worker 顯示最近 feed + 「offline」提示</td></tr>
+        <tr><td>CDN 故障</td><td>直接請求原始伺服器</td></tr>
+        <tr><td>原始伺服器故障</td><td>從 Redis 快取回應</td></tr>
+        <tr><td>Redis 故障</td><td>從瀏覽器 Service Worker 快取回應</td></tr>
+        <tr><td>某家媒體 API 逾時</td><td>使用該來源最後一次成功的快取資料（設 2 秒逾時）</td></tr>
+        <tr><td>使用者離線</td><td>由 Service Worker 顯示最近動態 + 「離線」提示</td></tr>
       </tbody>
     </table>
 
-    <p><strong>Content Update UX。</strong>使用者瀏覽時有新內容進來，不要直接插入導致 layout shift。改為頂部顯示「有 N 則新內容」提示條，使用者點擊後才 refresh（Twitter / X pattern）。</p>
+    <p><strong>內容更新使用者體驗（Content Update UX）。</strong>使用者瀏覽時有新內容進來，不要直接插入導致版面位移（Layout Shift）。改為頂部顯示「有 N 則新內容」提示條，使用者點擊後才刷新（Twitter / X 的常見做法）。</p>
 
-    <p><strong>Frontend Performance。</strong></p>
+    <p><strong>前端效能優化（Frontend Performance）。</strong></p>
     <table>
       <thead><tr><th>技術</th><th>用途</th></tr></thead>
       <tbody>
-        <tr><td><code>IntersectionObserver</code></td><td>Infinite scroll trigger，比 scroll event + debounce 高效</td></tr>
-        <tr><td><code>loading="lazy"</code> + <code>srcset</code></td><td>Image lazy loading + responsive sizing</td></tr>
-        <tr><td>BlurHash / LQIP</td><td>Low-quality image placeholder，避免 layout shift</td></tr>
-        <tr><td>Virtual Scrolling</td><td>只 render viewport 內的 DOM（<code>@tanstack/virtual</code>）</td></tr>
-        <tr><td>SSR / Streaming</td><td>首屏 Server-Side Rendering，確保 SEO + FCP</td></tr>
+        <tr><td><code>IntersectionObserver</code></td><td>無限捲動觸發器，比 Scroll Event + Debounce 更高效</td></tr>
+        <tr><td><code>loading="lazy"</code> + <code>srcset</code></td><td>圖片延遲載入與響應式尺寸</td></tr>
+        <tr><td>BlurHash / LQIP</td><td>低畫質圖片預載，避免版面位移（Layout Shift）</td></tr>
+        <tr><td>Virtual Scrolling</td><td>只渲染可視區域（Viewport）內的 DOM（<code>@tanstack/virtual</code>）</td></tr>
+        <tr><td>SSR / Streaming</td><td>首屏伺服器端渲染，確保 SEO 與首次內容繪製（FCP）</td></tr>
       </tbody>
     </table>
 
@@ -265,20 +272,20 @@ POST /api/ingest
     <!-- ═══════════════════════════════════════ -->
     <div class="section-divider">總結</div>
 
-    <h2 id="tradeoffs">7. Trade-offs <span class="tag tag-fundamental">tradeoff</span><a href="#tradeoffs" class="heading-anchor">#</a></h2>
+    <h2 id="tradeoffs">7. 設計權衡（Trade-offs）<span class="tag tag-fundamental">tradeoff</span><a href="#tradeoffs" class="heading-anchor">#</a></h2>
 
     <div class="qa-block">
       <div class="qa-row">
-        <div class="qa-role you">Trade-off 1</div>
-        <div class="qa-text"><strong>Cache Freshness vs Response Speed</strong><br>選擇 30-60 秒 CDN TTL，犧牲即時性換取秒開體驗。新聞不需要 millisecond-level freshness，分鐘級對使用者已經足夠。</div>
+        <div class="qa-role you">權衡 1</div>
+        <div class="qa-text"><strong>快取新鮮度 vs 回應速度（Cache Freshness vs Response Speed）</strong><br>選擇 30-60 秒 CDN 快取時效（TTL），犧牲即時性換取秒開體驗。新聞不需要毫秒級的即時性，分鐘級對使用者已經足夠。</div>
       </div>
       <div class="qa-row">
-        <div class="qa-role you">Trade-off 2</div>
-        <div class="qa-text"><strong>Weighted Sorting vs ML Personalization</strong><br>MVP 選 weighted formula + 編輯置頂。沒有 user behavior data 前做 ML 沒意義，先上線收集 data 再 iterate。</div>
+        <div class="qa-role you">權衡 2</div>
+        <div class="qa-text"><strong>加權排序 vs 機器學習個人化（Weighted Sorting vs ML Personalization）</strong><br>MVP 選加權公式 + 編輯置頂。沒有用戶行為數據前做機器學習沒意義，先上線收集數據再迭代。</div>
       </div>
       <div class="qa-row">
-        <div class="qa-role you">Trade-off 3</div>
-        <div class="qa-text"><strong>Cursor Pagination vs Offset Pagination</strong><br>選 cursor-based。雖然 implementation 稍複雜且不能跳頁，但 offset 在持續有新內容插入的 feed 場景會導致 duplicate / skip，UX 更差。</div>
+        <div class="qa-role you">權衡 3</div>
+        <div class="qa-text"><strong>游標分頁 vs 位移分頁（Cursor Pagination vs Offset Pagination）</strong><br>選游標分頁。雖然實作稍複雜且不能跳頁，但位移分頁在持續有新內容插入的動態場景會導致資料重複或跳過，使用者體驗更差。</div>
       </div>
     </div>
 
@@ -287,7 +294,7 @@ POST /api/ingest
 
 <footer>
   <div class="footer-inner">
-    <span>海選面試題目 — Reference Answer</span>
+    <span>海選面試題目 — 參考答案</span>
     <span><a href="index.html">← 回到總覽</a></span>
   </div>
 </footer>
