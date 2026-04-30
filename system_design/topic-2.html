@@ -3,27 +3,28 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>題目二：設計站內 Search 與 Autocomplete — Reference Answer</title>
+  <title>場景三：設計站內 Search 與 Autocomplete — 參考答案</title>
   <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
 
 <nav>
   <div class="nav-inner">
-    <a class="nav-logo" href="index.html">海選面試題目</a>
+    <a class="nav-logo" href="index.html">第八屆曼陀號海選 ENG 組</a>
     <ul class="nav-links">
       <li><a href="index.html">總覽</a></li>
-      <li><a href="topic-1.html">題目一</a></li>
-      <li><a href="topic-3.html">題目二</a></li>
+      <li><a href="topic-1.html">場景一</a></li>
+      <li><a href="topic-3.html">場景二</a></li>
     </ul>
   </div>
 </nav>
 
 <div class="hero">
   <div class="container">
-    <div class="hero-eyebrow">Reference Answer — 題目二</div>
-    <h1>設計站內 Search 與 Autocomplete</h1>
-    <p class="hero-lead">從使用者輸入第一個字到看見 search result，每一步都有 frontend / backend 協作的技術決策。涵蓋 instant suggestion、race condition handling、search engine 選型與 cross-device experience。</p>
+    <div class="hero-eyebrow">參考答案 — 題目二</div>
+    <h1>設計站內搜尋（Search）與自動補全（Autocomplete）</h1>
+    <p class="hero-lead">你們要為一個新聞平台設計站內搜尋功能。從使用者輸入第一個字到看見搜尋結果，每一步都涉及前端與後端的協作決策。涵蓋即時建議、競態條件處理、搜尋引擎選型與跨裝置體驗。</p>
+    <div class="hero-meta"><span>以下內容為參考答案，海選當天會公布希望小組深入討論的細項</span></div>
   </div>
 </div>
 
@@ -31,43 +32,49 @@
   <div class="container">
 
     <div class="toc">
-      <div class="toc-title">Contents</div>
+      <div class="toc-title">目錄</div>
       <ol>
-        <li><a href="#requirements">Requirements</a></li>
-        <li><a href="#entities">Core Entities & API</a></li>
-        <li><a href="#architecture">High-level Architecture</a></li>
-        <li><a href="#deep-dive-1">Deep Dive: Frontend Interaction</a></li>
-        <li><a href="#deep-dive-2">Deep Dive: Autocomplete Backend</a></li>
-        <li><a href="#deep-dive-3">Deep Dive: Cross-device & Caching</a></li>
-        <li><a href="#tradeoffs">Trade-offs</a></li>
+        <li><a href="#requirements">需求分析</a></li>
+        <li><a href="#entities">核心資料模型與 API</a></li>
+        <li><a href="#architecture">高階架構</a></li>
+        <li><a href="#deep-dive-1">深入探討：前端互動</a></li>
+        <li><a href="#deep-dive-2">深入探討：自動補全後端</a></li>
+        <li><a href="#deep-dive-3">深入探討：跨裝置與快取</a></li>
+        <li><a href="#tradeoffs">設計權衡</a></li>
       </ol>
     </div>
 
     <!-- ═══════════════════════════════════════ -->
     <!-- 1. Requirements                        -->
     <!-- ═══════════════════════════════════════ -->
-    <h2 id="requirements">1. Requirements <span class="tag tag-fundamental">fundamental</span><a href="#requirements" class="heading-anchor">#</a></h2>
+    <h2 id="requirements">1. 需求分析（Requirements）<span class="tag tag-fundamental">fundamental</span><a href="#requirements" class="heading-anchor">#</a></h2>
 
-    <h3>Functional Requirements</h3>
+    <h3>功能性需求（Functional Requirements）</h3>
+    <p style="margin-bottom:12px;color:#6b7280;font-size:13px">以下功能清單有輕重之分，請思考哪些是第一版必須具備的。</p>
     <table>
-      <thead><tr><th>Core (MVP)</th><th>Non-core (後續 Iteration)</th></tr></thead>
+      <thead><tr><th>需求項目</th><th>說明</th></tr></thead>
       <tbody>
-        <tr><td>Full-text search：輸入 keyword 回傳相關文章</td><td>Faceted search（按日期、來源、分類 filter）</td></tr>
-        <tr><td>Autocomplete：輸入時即時顯示 suggestion</td><td>Typo tolerance / fuzzy match</td></tr>
-        <tr><td>Trending queries：空輸入時顯示熱門搜尋</td><td>Semantic search / 同義詞擴展</td></tr>
-        <tr><td>Search history：顯示使用者最近搜尋</td><td>Search analytics dashboard</td></tr>
-        <tr><td>Search result page with pagination</td><td>Voice search</td></tr>
+        <tr><td><strong>全文搜尋（Full-text Search）</strong></td><td>使用者輸入關鍵字後，回傳相關文章列表</td></tr>
+        <tr><td><strong>自動補全（Autocomplete）</strong></td><td>使用者輸入時即時顯示搜尋建議，降低輸入成本</td></tr>
+        <tr><td><strong>熱門搜尋（Trending Queries）</strong></td><td>輸入框為空時，顯示當前最多人搜尋的關鍵字</td></tr>
+        <tr><td><strong>搜尋紀錄（Search History）</strong></td><td>顯示使用者最近的搜尋關鍵字，方便重複查找</td></tr>
+        <tr><td><strong>搜尋結果頁面與分頁</strong></td><td>以分頁方式呈現搜尋結果，避免一次回傳過多資料</td></tr>
+        <tr><td><strong>條件篩選（Faceted Search）</strong></td><td>支援依日期、來源、分類等條件過濾搜尋結果</td></tr>
+        <tr><td><strong>容錯搜尋（Typo Tolerance / Fuzzy Match）</strong></td><td>輸入有錯字或近似詞仍能找到相關結果</td></tr>
+        <tr><td><strong>語意搜尋（Semantic Search）</strong></td><td>理解搜尋意圖，支援同義詞擴展與概念相似匹配</td></tr>
+        <tr><td><strong>搜尋分析儀表板（Search Analytics）</strong></td><td>提供搜尋行為數據，供編輯室了解熱門話題</td></tr>
+        <tr><td><strong>語音搜尋（Voice Search）</strong></td><td>支援語音輸入作為搜尋方式</td></tr>
       </tbody>
     </table>
 
-    <h3>Non-functional Requirements</h3>
+    <h3>非功能性需求（Non-functional Requirements）</h3>
     <table>
-      <thead><tr><th>NFR</th><th>Target</th><th>原因</th></tr></thead>
+      <thead><tr><th>需求項目</th><th>目標</th><th>原因</th></tr></thead>
       <tbody>
-        <tr><td><strong>Autocomplete Latency</strong></td><td>&lt; 50ms (p95)</td><td>使用者期待打字時即時回應</td></tr>
-        <tr><td><strong>Search Latency</strong></td><td>&lt; 200ms (p95)</td><td>Full-text search 可以比 autocomplete 慢一些</td></tr>
-        <tr><td><strong>Availability</strong></td><td>99.9%</td><td>Search 掛了使用者找不到內容</td></tr>
-        <tr><td><strong>Relevance</strong></td><td>Top 5 results 命中率 &gt; 80%</td><td>Search 沒用 = 沒人用</td></tr>
+        <tr><td><strong>自動補全延遲（Autocomplete Latency）</strong></td><td>&lt; 50ms (p95)</td><td>使用者期待打字時即時回應</td></tr>
+        <tr><td><strong>搜尋延遲（Search Latency）</strong></td><td>&lt; 200ms (p95)</td><td>全文搜尋可以比自動補全稍慢</td></tr>
+        <tr><td><strong>高可用性（Availability）</strong></td><td>99.9%</td><td>搜尋服務故障等於使用者找不到任何內容</td></tr>
+        <tr><td><strong>搜尋相關性（Relevance）</strong></td><td>前 5 筆命中率 &gt; 80%</td><td>搜尋結果不準確等於沒人使用</td></tr>
       </tbody>
     </table>
 
@@ -79,9 +86,9 @@
     <!-- ═══════════════════════════════════════ -->
     <!-- 2. Core Entities & API                 -->
     <!-- ═══════════════════════════════════════ -->
-    <h2 id="entities">2. Core Entities & API <span class="tag tag-fundamental">fundamental</span><a href="#entities" class="heading-anchor">#</a></h2>
+    <h2 id="entities">2. 核心資料模型與 API（Core Entities & API）<span class="tag tag-fundamental">fundamental</span><a href="#entities" class="heading-anchor">#</a></h2>
 
-    <h3>Core Entities</h3>
+    <h3>核心資料實體</h3>
     <pre><code>Article {
   article_id:   UUID
   title:        string
@@ -105,7 +112,7 @@ SearchQuery {
   searched_at:  timestamp
 }</code></pre>
 
-    <h3>API Design</h3>
+    <h3>API 設計</h3>
     <pre><code>// Autocomplete — lightweight, 要快
 GET /api/suggest?q=台北&limit=8
 → { suggestions: [
@@ -126,7 +133,7 @@ GET /api/suggest/trending?limit=10
     <!-- ═══════════════════════════════════════ -->
     <!-- 3. High-level Architecture             -->
     <!-- ═══════════════════════════════════════ -->
-    <h2 id="architecture">3. High-level Architecture <span class="tag tag-fundamental">fundamental</span><a href="#architecture" class="heading-anchor">#</a></h2>
+    <h2 id="architecture">3. 高階架構（High-level Architecture）<span class="tag tag-fundamental">fundamental</span><a href="#architecture" class="heading-anchor">#</a></h2>
 
     <p>Search 系統分為兩條 path：<strong>Autocomplete path</strong>（lightweight、Redis-backed、&lt; 50ms）和 <strong>Full-text search path</strong>（heavyweight、Elasticsearch-backed、&lt; 200ms）。</p>
 
@@ -204,11 +211,11 @@ GET /api/suggest/trending?limit=10
     <!-- ═══════════════════════════════════════ -->
     <!-- 4. Deep Dive: Frontend Interaction      -->
     <!-- ═══════════════════════════════════════ -->
-    <div class="section-divider">Deep Dives</div>
+    <div class="section-divider">深入探討</div>
 
-    <h2 id="deep-dive-1">4. Deep Dive: Frontend Interaction <span class="tag tag-advanced">deep dive</span><a href="#deep-dive-1" class="heading-anchor">#</a></h2>
+    <h2 id="deep-dive-1">4. 深入探討：前端互動（Frontend Interaction）<span class="tag tag-advanced">deep dive</span><a href="#deep-dive-1" class="heading-anchor">#</a></h2>
 
-    <h3>Debounce</h3>
+    <h3>防抖處理（Debounce）</h3>
     <p>使用者打字時每個 keydown 都送 API 是浪費。用 <strong>debounce 200-300ms</strong>：停止打字後才發 request。</p>
 
     <pre><code>let timer;
@@ -217,7 +224,7 @@ input.addEventListener('input', (e) => {
   timer = setTimeout(() => fetchSuggestions(e.target.value), 250);
 });</code></pre>
 
-    <h3>Race Condition — AbortController</h3>
+    <h3>競態條件（Race Condition）— AbortController</h3>
     <p>快速輸入「台」→「台北」→「台北市」，三個 request 可能亂序回來。如果「台」的 response 比「台北市」晚到，UI 會顯示錯誤的 suggestion。</p>
 
     <pre><code>let controller = null;
@@ -235,9 +242,9 @@ async function fetchSuggestions(query) {
   }
 }</code></pre>
 
-    <h3>UI State Machine</h3>
+    <h3>UI 狀態機（State Machine）</h3>
     <table>
-      <thead><tr><th>State</th><th>UI Behavior</th></tr></thead>
+      <thead><tr><th>狀態</th><th>UI 行為</th></tr></thead>
       <tbody>
         <tr><td><strong>Empty Input</strong></td><td>顯示 trending search + search history</td></tr>
         <tr><td><strong>Loading</strong></td><td>保留上次結果 + subtle spinner，避免 flicker</td></tr>
@@ -250,7 +257,7 @@ async function fetchSuggestions(query) {
     <!-- ═══════════════════════════════════════ -->
     <!-- 5. Deep Dive: Autocomplete Backend      -->
     <!-- ═══════════════════════════════════════ -->
-    <h2 id="deep-dive-2">5. Deep Dive: Autocomplete Backend <span class="tag tag-advanced">deep dive</span><a href="#deep-dive-2" class="heading-anchor">#</a></h2>
+    <h2 id="deep-dive-2">5. 深入探討：自動補全後端（Autocomplete Backend）<span class="tag tag-advanced">deep dive</span><a href="#deep-dive-2" class="heading-anchor">#</a></h2>
 
     <p><strong>Trie（Prefix Tree）。</strong>經典 autocomplete data structure。每個 node 代表一個字元，從 root 到 leaf 組成完整詞。查詢「台北」= 走到「台」→「北」node，DFS 所有 subtree。</p>
 
@@ -273,11 +280,11 @@ ZRANGEBYLEX suggestions "[台北" "[台北\xff" LIMIT 0 10</code></pre>
     <!-- ═══════════════════════════════════════ -->
     <!-- 6. Deep Dive: Cross-device & Caching    -->
     <!-- ═══════════════════════════════════════ -->
-    <h2 id="deep-dive-3">6. Deep Dive: Cross-device & Caching <span class="tag tag-advanced">deep dive</span><a href="#deep-dive-3" class="heading-anchor">#</a></h2>
+    <h2 id="deep-dive-3">6. 深入探討：跨裝置與快取（Cross-device & Caching）<span class="tag tag-advanced">deep dive</span><a href="#deep-dive-3" class="heading-anchor">#</a></h2>
 
-    <h3>Cross-device Adaptation</h3>
+    <h3>跨裝置適配（Cross-device Adaptation）</h3>
     <table>
-      <thead><tr><th>Environment</th><th>Challenge</th><th>Solution</th></tr></thead>
+      <thead><tr><th>環境</th><th>挑戰</th><th>解決方案</th></tr></thead>
       <tbody>
         <tr><td><strong>Mobile + Slow Network</strong></td><td>API latency 高、bandwidth 珍貴</td><td>Debounce 拉長到 400ms、suggestion 減到 5 則、優先 local cache</td></tr>
         <tr><td><strong>Mobile Keyboard</strong></td><td>Virtual keyboard 佔螢幕一半</td><td>Suggestion list 最多 4-5 則，字級稍大方便 touch</td></tr>
@@ -286,9 +293,9 @@ ZRANGEBYLEX suggestions "[台北" "[台北\xff" LIMIT 0 10</code></pre>
       </tbody>
     </table>
 
-    <h3>Multi-layer Caching</h3>
+    <h3>多層快取架構（Multi-layer Caching）</h3>
     <table>
-      <thead><tr><th>Layer</th><th>內容</th><th>效果</th></tr></thead>
+      <thead><tr><th>快取層</th><th>內容</th><th>效果</th></tr></thead>
       <tbody>
         <tr><td><strong>Client in-memory LRU</strong></td><td>最近 50-100 個 query 的 suggestion</td><td>重複輸入直接回應，zero API call</td></tr>
         <tr><td><strong>localStorage</strong></td><td>Search history + trending（每小時更新）</td><td>Offline 可用</td></tr>
@@ -307,20 +314,20 @@ ZRANGEBYLEX suggestions "[台北" "[台北\xff" LIMIT 0 10</code></pre>
     <!-- ═══════════════════════════════════════ -->
     <div class="section-divider">總結</div>
 
-    <h2 id="tradeoffs">7. Trade-offs <span class="tag tag-fundamental">tradeoff</span><a href="#tradeoffs" class="heading-anchor">#</a></h2>
+    <h2 id="tradeoffs">7. 設計權衡（Trade-offs）<span class="tag tag-fundamental">tradeoff</span><a href="#tradeoffs" class="heading-anchor">#</a></h2>
 
     <div class="qa-block">
       <div class="qa-row">
-        <div class="qa-role you">Trade-off 1</div>
-        <div class="qa-text"><strong>Autocomplete Speed vs Result Completeness</strong><br>選擇 Redis Sorted Set prefix match（&lt; 50ms），而非打 Elasticsearch（~100-200ms）。犧牲 fuzzy match 和 semantic search，但 suggestion 只需 prefix match，full-text search 留給 Enter 後的 result page。</div>
+        <div class="qa-role you">權衡 1</div>
+        <div class="qa-text"><strong>自動補全速度 vs 結果完整度（Autocomplete Speed vs Result Completeness）</strong><br>選擇 Redis Sorted Set prefix match（&lt; 50ms），而非打 Elasticsearch（~100-200ms）。犧牲 fuzzy match 和 semantic search，但 suggestion 只需 prefix match，full-text search 留給 Enter 後的 result page。</div>
       </div>
       <div class="qa-row">
-        <div class="qa-role you">Trade-off 2</div>
-        <div class="qa-text"><strong>Debounce Delay vs Instant Feel</strong><br>選擇 200-300ms debounce，犧牲一點即時感換取減少 60-70% API call。使用者幾乎感受不到 200ms delay，但對 server load 影響巨大。</div>
+        <div class="qa-role you">權衡 2</div>
+        <div class="qa-text"><strong>防抖延遲 vs 即時感（Debounce Delay vs Instant Feel）</strong><br>選擇 200-300ms debounce，犧牲一點即時感換取減少 60-70% API call。使用者幾乎感受不到 200ms delay，但對 server load 影響巨大。</div>
       </div>
       <div class="qa-row">
-        <div class="qa-role you">Trade-off 3</div>
-        <div class="qa-text"><strong>Search Quality vs Operational Cost</strong><br>選擇 Elasticsearch 而非 PostgreSQL FTS。ES 維運成本中高，但提供中文 tokenization、synonym expansion、relevance tuning 等新聞 search 必要能力。PG FTS 在中文場景品質不足。</div>
+        <div class="qa-role you">權衡 3</div>
+        <div class="qa-text"><strong>搜尋品質 vs 維運成本（Search Quality vs Operational Cost）</strong><br>選擇 Elasticsearch 而非 PostgreSQL FTS。ES 維運成本中高，但提供中文 tokenization、synonym expansion、relevance tuning 等新聞 search 必要能力。PG FTS 在中文場景品質不足。</div>
       </div>
     </div>
 
@@ -329,7 +336,7 @@ ZRANGEBYLEX suggestions "[台北" "[台北\xff" LIMIT 0 10</code></pre>
 
 <footer>
   <div class="footer-inner">
-    <span>海選面試題目 — Reference Answer</span>
+    <span>The Mentorship Program 曼陀號領航計畫 — Engineering</span>
     <span><a href="index.html">← 回到總覽</a></span>
   </div>
 </footer>
